@@ -1,0 +1,5 @@
+# Personal food data never goes in the repo. Exports are named macro-data-*.json.
+macro-data*.json
+macro-log*.csv
+data/
+*.local.json
