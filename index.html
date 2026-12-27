@@ -66,6 +66,12 @@ td small{color:var(--mut);display:block}
 .empty{border:1px dashed var(--line);border-radius:14px;padding:22px 14px;text-align:center;color:var(--mut);margin:14px 0}
 .acts{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 .msg{border:1px solid var(--line);background:var(--soft);border-radius:10px;padding:9px 12px;font-size:13px;margin:10px 0}
+.msg .fix{margin-top:8px}
+textarea{font:inherit;color:inherit;font-size:16px}
+.ta{display:block;width:100%;min-height:96px;padding:9px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);resize:vertical}
+.pp{margin:0 0 10px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--soft);font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto}
+.steps{margin:0 0 12px;padding-left:20px;color:var(--mut);font-size:13px}
+.steps li{margin:3px 0}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -75,7 +81,7 @@ td small{color:var(--mut);display:block}
 <p class="sub">Two day types, three meals each. Your foods stay in this browser.</p>
 <div class="tabs" id="tabs"></div>
 <div id="app"></div>
-<input type="file" id="imp" accept="application/json,.json" hidden>
+<input type="file" id="imp" accept="application/json,.json,text/plain,.txt" hidden>
 </div>
 <script>
 /* Macro - static page, no backend, no account.
@@ -122,7 +128,7 @@ const line=m=>`${r(m[0])} kcal · P ${r(m[1])} · C ${r(m[2])} · F ${r(m[3])}`;
 function tiles(t){return '<div class="tiles">'+t.map((v,i)=>{const pc=Math.min(100,v/S.tg[i]*100);
  return `<div class="tile"><small>${LB[i]}</small><b style="color:${CL[i]}">${r(v)}${i?'<span style="font-size:12px">g</span>':''}</b><small>of ${S.tg[i]}${i?' g':''}</small><div class="bar"><i style="width:${pc}%;background:${CL[i]}"></i></div></div>`}).join('')+'</div>'}
 function dayView(di){const d=S.days[di];let h=tiles(sumDay(d));
- if(!S.foods.length)h+='<div class="empty">No foods yet.<br>Add them in <b>Foods</b>, or bring a file in under <b>Data</b>.</div>';
+ if(!S.foods.length)h+='<div class="empty">No foods yet.<br>Add them in <b>Foods</b>, or open <b>Data</b> to import a file or have an AI chat write your plan.</div>';
  const opts=S.foods.map(f=>`<option value="${esc(f.id)}">${esc(f.n)}</option>`).join('');
  d.meals.forEach((m,mi)=>{h+=`<div class="meal"><div class="mh"><div><span>${m.t}</span><input value="${esc(m.n)}" placeholder="Name this meal" data-mn="${di},${mi}" aria-label="${m.t} name"></div><em>${line(sumMeal(m)).replace(' · P','<br>P')}</em></div>`;
   m.i.forEach(([id,q],ii)=>{const f=food(id);h+=`<div class="row"><div class="nm">${esc(f.n)}<small>${line(mac(id,q))}</small></div><div class="step"><button data-s="${di},${mi},${ii},-1" aria-label="less">−</button><span>${qf(f,q)}</span><button data-s="${di},${mi},${ii},1" aria-label="more">+</button></div><button class="x" data-rm="${di},${mi},${ii}" aria-label="remove">×</button></div>`});
@@ -161,24 +167,286 @@ function logView(){const ks=Object.keys(S.log).sort().reverse(),cur=S.log[logDat
  h+='<table><tr><th>Date</th><th>kcal</th><th>P</th><th>C</th><th>F</th><th></th></tr>'+ks.map(k=>`<tr><td>${k}</td>${S.log[k].map(v=>`<td>${r(v)}</td>`).join('')}<td><button class="x" data-ldel="${k}" aria-label="delete ${k}">×</button></td></tr>`).join('')+'</table>';
  return h+'<div class="acts"><button class="btn pri" data-act="logcsv">Export log (CSV)</button><button class="btn" data-act="logcopy">Copy as text</button></div>'}
 function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+/* ===== Set up with an AI chat ===== */
+// The user copies aiPrompt() into any AI chat, answers its questions and pastes the answer back.
+// The example below only shows the shape: its foods and numbers are placeholders.
+let aiTx='',showP=false,armAi=false;   // the pasted answer; whether the prompt is shown; second tap pending
+const AIEX_TX=`{
+  "app": "macro",
+  "tg": [2000, 150, 200, 67],
+  "week": [0, 1, 0, 1, 0, 1, 0],
+  "foods": [
+    { "id": "f1", "n": "Food one", "d": "raw weight", "u": "g", "per": 100, "st": 25, "m": [200, 20, 21, 4] },
+    { "id": "f2", "n": "Food two", "d": "1 piece is about 50 g", "u": "piece", "per": 1, "st": 1, "m": [100, 10, 6, 4] }
+  ],
+  "days": [
+    { "name": "Day A", "meals": [
+      { "t": "Breakfast", "n": "Meal name", "i": [["f1", 150], ["f2", 2]] },
+      { "t": "Lunch", "n": "Meal name", "i": [["f1", 200]] },
+      { "t": "Dinner", "n": "Meal name", "i": [["f2", 3]] }
+    ] },
+    { "name": "Day B", "meals": [
+      { "t": "Breakfast", "n": "Meal name", "i": [["f2", 2]] },
+      { "t": "Lunch", "n": "Meal name", "i": [["f1", 250]] },
+      { "t": "Dinner", "n": "Meal name", "i": [["f1", 100], ["f2", 1]] }
+    ] }
+  ]
+}`,AIEX=JSON.stringify(JSON.parse(AIEX_TX));
+function aiPrompt(){const F='```';
+ return`You are going to set up my meal-planning app, Macro. Interview me first, then give me my meal plan as one JSON code block that I will paste into the app. Follow every step below, in order.
+
+RULES FOR THE CONVERSATION
+- Ask at most 4 short questions in one message, then stop and wait for my answers. Never answer for me.
+- Use plain words. If I say "not sure", choose a sensible default, tell me what you chose in one line, and carry on.
+- No JSON before step 6.
+- Do not skip a step. The health questions of step 3 are always asked before you plan anything.
+- Write to me in the language I use. The JSON keys always stay exactly as written here.
+- You are not a doctor or a dietitian. Say so once, in one line, when you ask the health questions.
+
+STEP 1. Your first message is only this question:
+"Which of these is closest to you?
+A. I already have a meal plan, or exact calorie and macro targets (from a coach, a dietitian or my own tracking), and only want them put into the app.
+B. I know my goal (lose fat, build muscle or hold my weight) and I have counted calories or macros before. Work out my numbers and build me a plan.
+C. I am new to this, or not sure what my goal should be. Guide me."
+
+STEP 2. Ask the questions for my path. Skip anything I have already told you.
+
+Path A (I have a plan or targets):
+- Ask me to paste what I have: the targets, the meals with each food and its amount, or both. Ask whether the amounts are raw or cooked weights, and for label values if I have them.
+- If I gave targets but no meals, ask the food questions of path B (messages 4 and 5) and build the meals to those targets.
+- Ask the health questions of step 3 in one short message.
+- Do not change my targets, my foods or my amounts. Change something only where the app's limits in step 5 force it, and tell me each change.
+- If my plan has more than two different days, tell me that the app has two day types and ask me which two to keep before you go on.
+
+Path B (experienced):
+- Message 1: my goal and how fast I want it; my sex, age, height and weight; my maintenance calories if I know them from tracking.
+- Message 2: my job (sitting, on my feet or physical); how many days a week I train and how; my daily steps if I know them.
+- Message 3: the health questions of step 3.
+- Message 4: how I eat (no restriction, vegetarian, vegan, halal, kosher or other); allergies and intolerances; foods I love; foods I refuse; the staples I already buy.
+- Message 5: at what times I eat; how much time and skill I have for cooking; my budget; whether my two day types should differ (training and rest days, weekdays and weekend, or simply two menus for variety) and which weekdays get which.
+
+Path C (new or unsure):
+- Message 1: what I want to be different three months from now (weight, shape, energy, health); roughly what I ate and drank yesterday from morning to night, and whether that was a normal day.
+- Only after I have answered, say my goal back to me in one sentence and ask me to confirm it. If I cannot choose, propose "eat enough protein and hold my weight" and say why in one line.
+- Message 2: my sex, age, height and weight; my job and the exercise I do in a normal week.
+- Message 3: the health questions of step 3.
+- Message 4: how I eat and any allergies; foods I love and foods I refuse; how much I cook; my budget; at what times I eat.
+- Keep a path C plan simple: foods I already eat, few ingredients, and the same breakfast on both day types is fine.
+
+STEP 3. Health questions, for every path. Ask for a yes or no to each:
+1. Are you under 18, pregnant or breastfeeding?
+2. Has a doctor said that you have diabetes, kidney disease, a heart condition, or another illness or medicine that changes what you should eat?
+3. Have you ever had an eating disorder? Or, at the moment: do you make yourself sick after eating, lose control over how much you eat, or feel that food rules your life?
+What to do with the answers:
+- Yes to 3: no calorie deficit and no weight-loss target. Offer only a balanced plan at maintenance, and encourage me to talk to a doctor or an eating-disorder service.
+- Yes to 1 or 2: no calorie deficit. Tell me that a doctor or registered dietitian should set my numbers. If I still want a plan, make it a balanced one at maintenance with moderate protein (about 1.2 g per kg), and say that it is a starting point for them to adjust.
+- If my body-mass index is under 18.5, do not plan weight loss.
+
+STEP 4. Work out the numbers. (Skip this in path A if I gave you targets.) Show the working in a few lines.
+1. Resting energy, Mifflin-St Jeor: men 10 x kg + 6.25 x cm - 5 x age + 5; women 10 x kg + 6.25 x cm - 5 x age - 161.
+2. Multiply by activity: 1.2 for a sitting job and little exercise; 1.375 for light exercise 1 to 3 days a week; 1.55 for moderate exercise 3 to 5 days; 1.725 for hard exercise 6 to 7 days or a physical job. If I gave you maintenance calories from my own tracking, use those and skip 1 and 2.
+3. Goal: to lose fat take off 15 to 20 % (never more than 25 %; that is about 0.5 to 1 % of body weight a week). To build muscle add 5 to 10 %. To hold weight change nothing. Never go below 1,200 kcal for a woman or 1,500 kcal for a man.
+4. Protein: 1.6 to 2.2 g per kg of body weight, towards the top when losing fat. If my body-mass index is over 30, use the weight I would have at an index of 25.
+5. Fat: 25 to 30 % of the calories, and at least 0.6 g per kg. Carbs: the calories that are left.
+6. Round to whole numbers that agree: kcal = 4 x protein + 4 x carbs + 9 x fat, to within 20 kcal.
+Tell me the four numbers, say that they are estimates to be corrected by what the scale does over two weeks, and ask me to agree before you go on.
+
+STEP 5. Build the plan.
+The app's limits always apply:
+- Exactly two day types, for example "Day A" and "Day B", or "Training" and "Rest". Every weekday uses one of them.
+- Exactly three meals in a day type: Breakfast, Lunch, Dinner, in that order. A snack goes into the nearest meal; name the meal to show it.
+- One set of daily targets for both day types, so both must come to about the same totals. If I asked for a higher and a lower day, set the target to the weekly average and tell me that the app will show one day over and the other under.
+- Every food is described once in "foods" and used in meals by its id.
+Foods:
+- 8 to 25 foods, mostly ones I said I eat.
+- Weights are raw, dry or as sold unless I said cooked. Say which in the food's note. The values must be for that same state: never pair a raw or dry weight with the values of the cooked food, or the other way round.
+- Use label values I gave you. Otherwise use typical values from a standard food table such as USDA FoodData Central. Do not invent values for a brand.
+- A food's calories must agree with its macros: within 10 % of 4 x protein + 4 x carbs + 9 x fat.
+- Anything weighed has the unit "g" and values per 100. A liquid has the unit "ml" and values per 100. Anything counted has its own unit ("piece", "slice", "can", "scoop", "tbsp") and values per 1, with the weight of one in the note. Those values are for one piece, not for 100 g: work them out from the weight of one piece.
+The arithmetic, done properly:
+- For each day type write a table with one row per food: amount, kcal, protein, carbs, fat. A row is amount / per x the food's values. Add the rows up and write the totals under the table. If you can run code, use it. Never give a total that you did not add up from the rows.
+- Change amounts until each day type is within 3 % of the calorie target and within 10 g of the protein target. A quick way: multiply every amount of that day by (target kcal / total kcal), round each to its step and redo the table; then swap part of a low-protein food for a high-protein one, or the reverse, to bring the protein in.
+- Do not show me a day type that misses. Unless I asked for a higher and a lower day, each day type must reach the targets by itself: two day types that only average out are wrong. The app adds the rows up the same way and will show me what it gets.
+Then show me both day types, meal by meal, with these tables and their totals, and ask "Do you want to change anything?". Make my changes and redo the tables. Go to step 6 only when I agree.
+
+STEP 6. Give me the JSON: one code block that holds only JSON, in exactly this shape. The foods and numbers in it are placeholders that only show the shape.
+
+${F}json
+${AIEX_TX}
+${F}
+
+Rules for the JSON:
+1. "tg": the daily targets as four whole numbers: [kcal, protein g, carbs g, fat g].
+2. "week": seven numbers for Monday to Sunday. 0 is the first day type, 1 is the second.
+3. Each food: "id" is "f1", "f2" and so on, each used once. "n" is the name, 40 characters at most. "d" is a short note (raw or cooked, the weight of one piece) or "". "u" is the unit. "per" is the amount the values are for. "st" is how much one tap on the - / + buttons changes the amount: 25 for g and ml, 1 or 0.5 for counted things. "m" is [kcal, protein, carbs, fat] for "per" units, as plain numbers.
+4. "days" has exactly two entries. "name" is 12 characters at most. Each has exactly three meals, with "t" exactly "Breakfast", "Lunch" and "Dinner", in that order. "n" is a short name for the meal, or "". "i" is the list of [food id, amount] pairs. The amount is in the food's unit (grams for "g", a count for counted things) and is a plain number above 0.
+5. Every id used in a meal is in "foods". Every food is used in at least one meal.
+6. Valid JSON only: straight double quotes, no comments, no trailing commas, no "..." and nothing left out. Write both day types in full.
+Before you send it, check it line by line: four targets; seven week numbers; two day types with three meals each; every id in a meal exists in "foods"; every number is a plain number; all brackets and commas are there. Recount the totals of both day types from the JSON itself. Correct what fails, then send it.
+
+STEP 7. Straight after the code block, tell me this in my language:
+1. Copy the whole code block. Its copy button is the safest way.
+2. In Macro, open the Data tab, find "Set up with an AI chat", paste into the box and tap Import.
+3. This replaces my foods, both day plans, my targets and my week. My intake log is kept.
+4. If the app shows a problem, I should paste its message back to you so that you can correct the JSON.
+5. I should compare packaged foods with their labels and correct them in the Foods tab.
+Then add two short lines: weigh food raw unless its note says cooked; and after two weeks, if my weight is not moving the way I want, change the calories by 150 to 250 and ask you for a new plan.
+`}
+
+// A forgiving JSON reader, used only when JSON.parse refuses the text. An AI chat (or the phone's
+// keyboard) adds typographic quotes, single quotes, bare keys, trailing commas, comments and
+// Python-style literals; all of these are read. A cut-off text and a "..." are reported, not guessed.
+function lax(s){let i=0;const n=s.length,E=k=>{const e=new Error(k);e.k=k;return e},QQ='"\'`\u201c\u201d\u201e\u2018\u2019',dots=()=>s[i]==='\u2026'||s.substr(i,3)==='...';
+ const ws=()=>{for(;i<n;){const c=s[i];if(c===' '||c==='\n'||c==='\t'||c==='\r'||c==='\u00a0'||c==='\ufeff'||c==='\u200b')i++;
+   else if(c==='/'&&s[i+1]==='/'){while(i<n&&s[i]!=='\n')i++}else if(c==='/'&&s[i+1]==='*'){const e=s.indexOf('*/',i+2);i=e<0?n:e+2}else break}};
+ const str=()=>{const o=s[i++],end=o==='`'?'`':o==="'"||o==='\u2018'||o==='\u2019'?"'\u2018\u2019":'"\u201c\u201d\u201e';let r='';
+   for(;;){if(i>=n)throw E('cut');const c=s[i++];
+    if(c==='\\'){const d=s[i++];if(d==='u'&&/^[0-9a-fA-F]{4}$/.test(s.substr(i,4))){r+=String.fromCharCode(parseInt(s.substr(i,4),16));i+=4}else r+=d==='n'||d==='r'||d==='t'?' ':d==='b'||d==='f'?'':d||'';continue}
+    if(end.indexOf(c)>=0){let j=i;while(j<n&&(s[j]===' '||s[j]==='\t'||s[j]==='\r'))j++;const f=s[j];   // a quote ends the text only where something can follow a text
+     if(j>=n||f===','||f==='}'||f===']'||f===':'||f==='='||f==='\n'||f==='/')return r;r+=c;continue}
+    r+=c==='\n'?' ':c}};
+ const val=d=>{ws();if(i>=n)throw E('cut');if(d>40)throw E('syntax');const c=s[i];
+   if(c==='{'){i++;const o={};for(;;){ws();if(i>=n)throw E('cut');if(s[i]==='}'){i++;return o}if(s[i]===','){i++;continue}if(dots())throw E('dots');
+     let k;if(QQ.indexOf(s[i])>=0)k=str();else{const m=/^[A-Za-z_$][\w$-]*/.exec(s.substr(i,80));if(!m)throw E('syntax');k=m[0];i+=k.length}
+     ws();if(i>=n)throw E('cut');if(s[i]===':'||s[i]==='=')i++;else throw E('syntax');o[k]=val(d+1)}}
+   if(c==='['){i++;const a=[];for(;;){ws();if(i>=n)throw E('cut');if(s[i]===']'){i++;return a}if(s[i]===','){i++;continue}if(dots())throw E('dots');a.push(val(d+1))}}
+   if(QQ.indexOf(c)>=0)return str();
+   const m=/^[^,}\]\n]*/.exec(s.substr(i,200))[0],w=m.replace(/\s*\/\/.*$/,'').trim();if(!w)throw E('syntax');i+=m.length;   // a bare word: a number, a literal, or loose text
+   if(/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(w))return+w;const l=w.toLowerCase();
+   return l==='true'?true:l==='false'?false:l==='null'||l==='none'||l==='undefined'||l==='nan'?null:w};
+ const v=val(0);ws();if(i<n)throw E('syntax');return v}
+// Finds the wanted object in a pasted answer: the last piece of JSON in it that has the right shape.
+// shape(o) returns the object in the app's form, or null; isEx(o) is true for the prompt's own example.
+function pull(text,shape,isEx,what){const t=String(text==null?'':text).replace(/\r\n?/g,'\n');
+ if(!t.trim())throw new Error('There is nothing to import: the text is empty.');if(t.length>2e6)throw new Error('That text is too long to be a '+what+'.');
+ const c=[],put=s=>{s=s.trim();if(s&&c.indexOf(s)<0)c.push(s)};
+ put(t);const a=t.indexOf('{'),z=t.lastIndexOf('}');if(a>=0&&z>a)put(t.slice(a,z+1));
+ (t.match(/```[\s\S]*?```/g)||[]).forEach(f=>put(f.replace(/^```[^\n]*\n?/,'').replace(/```$/,'')));
+ let d=0,st=-1,q=false,open=-1;                                  // every { } or [ ] region that closes, and the one that does not
+ for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch==='\\')i++;else if(ch==='"'||ch==='\n')q=false;continue}
+  if(ch==='"'){if(d>0)q=true}else if(ch==='{'||ch==='['){if(!d)st=i;d++}else if((ch==='}'||ch===']')&&d>0){d--;if(!d)put(t.slice(st,i+1))}}
+ if(d>0)open=st;
+ let why='',ex=false;
+ for(let i=c.length-1;i>=0;i--){let o;try{try{o=JSON.parse(c[i])}catch(e){o=lax(c[i])}}catch(e){if(e.k==='dots')why='dots';continue}
+  let r;try{r=shape(o)}catch(e){why=why||e.message;continue}
+  if(!r)continue;if(isEx(o)){ex=true;continue}return r}
+ if(why==='dots')throw new Error('The AI shortened the '+what+' with “...”, so part of it is missing. Ask it: “Send the complete JSON with nothing left out.”');
+ if(why)throw new Error(why);
+ if(open>=0)try{lax(t.slice(open))}catch(e){if(e.k==='cut')throw new Error('The '+what+' stops before its end, so part of it is missing. Ask the AI: “Send the complete JSON again in one code block.”')}
+ if(ex)throw new Error('That is the example from the prompt, not your '+what+'. Paste the AI’s final answer.');
+ if(a<0)throw new Error('No '+what+' found in that text. Copy the whole code block from the AI’s answer; it starts with { and ends with }.');
+ throw new Error('That text is not a Macro '+what+'. Ask the AI: “Give me the JSON again, in exactly the shape the prompt describes.”')}
+
+// The keys an AI uses in place of ours, lower-cased and without separators.
+const lk=o=>{const r={};Object.keys(o).forEach(k=>{r[k.toLowerCase().replace(/[\s_-]/g,'')]=o[k]});return r};
+const pk=(o,ks)=>{for(const k of ks)if(o[k]!=null&&o[k]!=='')return o[k]};
+const fnum=v=>{const f=typeof v==='number'?v:parseFloat(String(v==null?'':v).replace(',','.'));return Number.isFinite(f)?f:undefined};
+const keyed=(o,nk,lk2)=>Object.keys(o).map(k=>{const v=o[k];return Array.isArray(v)?{[nk]:k,[lk2]:v}:v&&typeof v==='object'?Object.assign({[nk]:k},v):null}).filter(Boolean);
+const UN={grams:'g',gram:'g',gr:'g',milliliters:'ml',millilitres:'ml',milliliter:'ml',millilitre:'ml',pieces:'piece',pcs:'piece',pc:'piece',each:'piece',slices:'slice',scoops:'scoop',cans:'can',cups:'cup',
+ tablespoon:'tbsp',tablespoons:'tbsp',teaspoon:'tsp',teaspoons:'tsp',servings:'serving',units:'unit'};
+const fkey=s=>String(s).toLowerCase().replace(/\([^)]*\)/g,' ').replace(/[^a-z0-9]+/g,' ').replace(/s\b/g,'').trim();
+// The meal plan inside whatever the AI wrapped it in: {foods, days, tg, week}, or null.
+function asPlan(o,d){d=d||0;if(!o||typeof o!=='object'||Array.isArray(o))return null;const L=lk(o);
+ if(L.splits&&!L.foods)throw new Error('That is a workout programme for the Train app, not a meal plan.');
+ let fd=pk(L,['foods','food','foodlist','ingredients']);if(fd&&typeof fd==='object'&&!Array.isArray(fd))fd=keyed(fd,'id','m');
+ if(!Array.isArray(fd)){if(d<3)for(const k of Object.keys(o)){const r=asPlan(o[k],d+1);if(r)return r}return null}
+ return{foods:fd,days:pk(L,['days','daytypes','plans','menus']),tg:pk(L,['tg','targets','target','goals']),week:pk(L,['week','schedule','weekdays'])}}
+// Text from a file or from the paste box -> a plan normalize() takes whole, and a note of what had to be adjusted.
+function readPlan(text){const p=pull(text,asPlan,o=>JSON.stringify(o)===AIEX,'meal plan'),rep={lost:[],off:[],merged:0,cut:0,one:false,noTg:false,noWeek:false},foods=[],ids=new Map(),names=new Map(),used=new Set();
+ p.foods.forEach((f,i)=>{if(!f||typeof f!=='object'||Array.isArray(f))return;const L=lk(f),n=String(pk(L,['n','name','food','title'])||'').replace(/\s+/g,' ').trim().slice(0,60);if(!n)return;
+  const rid=pk(L,['id','key','ref']);let id=String(rid==null?'':rid).trim().slice(0,40)||'f'+(i+1);while(used.has(id))id+='x';used.add(id);
+  let u=String(pk(L,['u','unit','units'])||'').trim().toLowerCase(),per=pk(L,['per','amount','serving','servingsize','portion','quantity']);
+  if(typeof per==='string'){const m=per.match(/^\s*([\d.,]+)\s*([a-z]+)?/i);if(m&&!u&&m[2])u=m[2].toLowerCase();per=m?m[1]:''}
+  u=(UN[u]||u||'g').slice(0,12);per=fnum(per);const wt=u==='g'||u==='ml';if(!(per>0))per=wt?100:1;
+  const mv=pk(L,['m','macros','nutrition','values']);let m;
+  if(Array.isArray(mv))m=mv.map(fnum);else{const M=mv&&typeof mv==='object'?Object.assign({},L,lk(mv)):L;
+   m=[pk(M,['kcal','calories','cal','energy','energykcal']),pk(M,['protein','p','proteing','prot']),pk(M,['carbs','c','carbohydrates','carb','carbsg']),pk(M,['fat','f','fats','fatg'])].map(fnum)}
+  m=[0,1,2,3].map(j=>m[j]>0?m[j]:0);const est=4*m[1]+4*m[2]+9*m[3];
+  if(!m[0]&&est)m[0]=Math.round(est);else if(Math.abs(m[0]-est)>Math.max(25,est*.25))rep.off.push(n);      // calories that cannot come from these macros
+  let st=fnum(pk(L,['st','step']));if(!(st>0))st=wt?per>=50?25:5:1;
+  const r={id,n,d:String(pk(L,['d','note','notes','desc','description'])||'').replace(/\s+/g,' ').trim().slice(0,80),u,per,st,m};
+  foods.push(r);ids.set(id,r);ids.set(id.toLowerCase(),r);names.set(n.toLowerCase(),r);names.set(fkey(n),r)});
+ if(!foods.length)throw new Error('That meal plan has no foods in it.');
+ const item=x=>{let ref,q;if(Array.isArray(x)){ref=x[0];q=x[1]}else if(x&&typeof x==='object'){const I=lk(x);ref=pk(I,['id','food','foodid','ref','f','name','n','item']);q=pk(I,['qty','q','quantity','amount','grams','g','count','servings','portion'])}
+   else if(typeof x==='string'){const m=x.match(/^(.*?)[\s:,x\u00d7-]+([\d.,]+)\s*[a-z]*$/i);ref=m?m[1]:x;q=m?m[2]:undefined}else return null;
+  ref=String(ref==null?'':ref).trim();if(!ref)return null;const f=ids.get(ref)||ids.get(ref.toLowerCase())||names.get(ref.toLowerCase())||names.get(fkey(ref));
+  if(!f){rep.lost.push(ref.slice(0,40));return null}q=fnum(q);return[f.id,q>0?q:f.per]};
+ let dd=p.days;if(dd&&typeof dd==='object'&&!Array.isArray(dd))dd=keyed(dd,'name','meals');if(!Array.isArray(dd))dd=[];
+ rep.cut=Math.max(0,dd.length-2);rep.one=dd.length===1;
+ const slot=s=>/breakfast|morning/.test(s)?0:/lunch|midday|\bnoon/.test(s)?1:/dinner|supper|evening/.test(s)?2:-1;
+ const days=dd.slice(0,2).map(dy=>{if(Array.isArray(dy))dy={meals:dy};if(!dy||typeof dy!=='object')return null;const L=lk(dy);let ms=pk(L,['meals','meal']);
+  if(!ms)ms=Object.keys(dy).filter(k=>slot(k.toLowerCase())>=0||/snack|meal/i.test(k)).map(k=>Array.isArray(dy[k])?{t:k,i:dy[k]}:Object.assign({t:k},dy[k]));
+  else if(typeof ms==='object'&&!Array.isArray(ms))ms=keyed(ms,'t','i');
+  ms=(Array.isArray(ms)?ms:[]).map(me=>Array.isArray(me)?{i:me}:me).filter(me=>me&&typeof me==='object');
+  const info=ms.map(me=>{const M=lk(me),t=String(pk(M,['t','type','slot','meal','when'])||'').trim(),n=String(pk(M,['n','name','title'])||'').replace(/\s+/g,' ').trim(),it=pk(M,['i','items','foods','food','ingredients']);
+   let k=slot(t.toLowerCase());if(k<0)k=slot(n.toLowerCase());return{k,n:n||(k<0?t:''),i:(Array.isArray(it)?it:[]).map(item).filter(Boolean)}});
+  const plain=info.length<=3&&info.every(a=>a.k<0),meals=[0,1,2].map(()=>({n:'',i:[]}));let cur=0;       // three meals with no slot named are taken in order
+  info.forEach((a,j)=>{let k=a.k;if(k<0){if(plain)k=j;else{k=cur;rep.merged++}}cur=k;const m=meals[k];m.i=m.i.concat(a.i);if(a.n)m.n=(m.n?m.n+' + ':'')+a.n});
+  meals.forEach(m=>{m.n=m.n.slice(0,40)});
+  return{name:String(pk(L,['name','title','label','day','type'])||'').trim().slice(0,24),meals}}).filter(Boolean);
+ const tv=p.tg;let tg=Array.isArray(tv)?tv.map(fnum):tv&&typeof tv==='object'?(L=>[pk(L,['kcal','calories','cal','energy']),pk(L,['protein','p']),pk(L,['carbs','c','carbohydrates']),pk(L,['fat','f','fats'])].map(fnum))(lk(tv)):[];
+ tg=[0,1,2,3].map(j=>Math.round(tg[j]||0));if(!tg.every(v=>v>0)){tg=null;rep.noTg=true}
+ const wd=['mon','tue','wed','thu','fri','sat','sun'],nm=days.map(d=>d.name.toLowerCase());let wk=p.week;
+ if(wk&&typeof wk==='object'&&!Array.isArray(wk)){const W=lk(wk);wk=wd.map(k=>{const f=Object.keys(W).find(x=>x.slice(0,3)===k);return f?W[f]:0})}
+ const dayOf=v=>{const s=String(v).trim().toLowerCase();return v===1||v===true||s==='1'||s==='b'||(nm[1]&&s===nm[1])||/\bb$/.test(s)&&s!==nm[0]?1:0};
+ if(Array.isArray(wk)&&wk.length===7)wk=wk.map(dayOf);else{wk=null;rep.noWeek=true}
+ return{o:{foods,days,tg:tg||undefined,week:wk||undefined,log:{}},rep}}
+// Replaces foods, both day plans, targets and week with the plan in the text and keeps the intake log. Returns the message to show.
+function takePlan(text){const p=readPlan(text),n=normalize(p.o),a=p.rep,few=(l,k)=>{l=[...new Set(l)];return l.slice(0,k).join(', ')+(l.length>k?' and '+(l.length-k)+' more':'')};
+ n.log=S.log;if(a.noTg)n.tg=S.tg.slice();if(a.noWeek)n.week=S.week.slice();S=n;editId=null;
+ const t=S.days.map(sumDay);let m='Imported '+S.foods.length+' foods and both day plans. Your intake log was kept. '+S.days.map((d,i)=>d.name+' comes to '+r(t[i][0])+' kcal').join(' and ')+', against a target of '+S.tg[0]+'.';
+ const far=S.days.map((d,i)=>{if(!(t[i][0]>0))return'';const dk=(r(t[i][0])-S.tg[0])/S.tg[0],dp=r(t[i][1])-S.tg[1],w=[];
+   if(Math.abs(dk)>.05)w.push(r(Math.abs(dk)*100)+'% '+(dk>0?'over':'under')+' the calorie target');if(Math.abs(dp)>15)w.push(r(Math.abs(dp))+' g '+(dp>0?'over':'under')+' the protein target');
+   return w.length?d.name+' is '+w.join(' and '):''}).filter(Boolean);
+ if(far.length)m+=' '+far.join('. ')+'. Change portions with − / +, or send the AI this: “In the app, '+S.days.filter((d,i)=>t[i][0]>0).map(d=>{const v=sumDay(d).map(r);return d.name+' comes to '+v[0]+' kcal, '+v[1]+' g protein, '+v[2]+' g carbs and '+v[3]+' g fat'}).join(', and ')+'. The targets are '+S.tg[0]+' kcal, '+S.tg[1]+' g protein, '+S.tg[2]+' g carbs and '+S.tg[3]+' g fat. Count every row again from the values in foods, change the amounts or swap foods until both day types are within 3 % of the calories and 10 g of the protein, and send the complete JSON again.”';
+ if(a.lost.length)m+=' Left out, because the food is not in the list of foods: '+few(a.lost,5)+'.';
+ if(a.off.length)m+=' Check the numbers of '+few(a.off,5)+': the calories do not match the protein, carbs and fat.';
+ if(a.merged)m+=' '+a.merged+(a.merged>1?' extra meals were':' extra meal was')+' put into the meal before.';
+ if(a.cut)m+=' The text had '+(2+a.cut)+' day types and Macro has two, so the rest were left out.';
+ if(a.one)m+=' The text had one day type, so the second is empty.';
+ if(a.noTg)m+=' The text had no daily targets, so yours were kept.';
+ return m}
+function copyText(t,ok,no){const old=()=>{try{const a=document.createElement('textarea');a.value=t;a.setAttribute('readonly','');a.style.cssText='position:fixed;top:0;left:0;opacity:0';document.body.appendChild(a);a.select();a.setSelectionRange(0,t.length);
+   const k=document.execCommand('copy');a.remove();k?ok():no()}catch(e){no()}};
+ try{navigator.clipboard.writeText(t).then(ok,old)}catch(e){old()}}
+
 function dataView(){return `<h2>Where your data lives</h2><p class="note">Everything you enter, including the intake log, is saved in this browser only (localStorage). Nothing is sent anywhere, and there is no account. Another browser or device starts empty until you import a file.</p>
  <div class="acts"><button class="btn pri" data-act="export">Export to file</button><button class="btn" data-act="import">Import from file</button></div>
- <p class="note">Import replaces everything currently here, so export first if you want to keep it.</p>
+ <p class="note">Import replaces your foods, both day plans, your targets and your week, so export first if you want to keep them. A file made by Export also replaces the intake log; any other file keeps it.</p>
+ <h2>Set up with an AI chat</h2><p class="note">An AI chat can interview you, work out your targets and write your meal plan, or put in a plan you already have. It works with Claude, ChatGPT, Gemini and others.</p>
+ <ol class="steps"><li>Copy the prompt and send it as your first message in the AI chat.</li><li>Answer its questions. It finishes with a block of code.</li><li>Copy that block, paste it into the box below and tap Import.</li></ol>
+ <div class="acts"><button class="btn pri" data-act="aicopy">Copy the prompt</button><button class="btn" data-act="aishow" aria-expanded="${showP}">${showP?'Hide':'Show'} the prompt</button></div>
+ ${showP?`<pre class="pp" tabindex="0" aria-label="The prompt">${esc(aiPrompt())}</pre>`:''}
+ <textarea class="ta" id="aitx" placeholder="Paste the AI’s answer here" aria-label="The AI’s answer" spellcheck="false" autocapitalize="off" autocomplete="off">${esc(aiTx)}</textarea>
+ <div class="acts"><button class="btn pri" data-act="aiimp">${armAi?'Tap again to replace your foods and plans':'Import'}</button>${navigator.clipboard&&navigator.clipboard.readText?'<button class="btn" data-act="aipaste">Paste</button>':''}</div>
+ <p class="note">Importing replaces your foods, both day plans, your targets and your week, and keeps the intake log. What you type into the AI chat goes to that service, not to this app.</p>
  <h2>Start over</h2><div class="acts"><button class="btn bad" data-act="clear">${armClear?'Tap again to erase everything':'Erase all data in this browser'}</button></div>`}
+// A sentence meant for the AI, quoted in a message, gets a button that copies it.
+const forAi=m=>{const x=/(?:Ask the AI|Ask it|send the AI this): “([^”]+)”/.exec(m||'');return x?x[1]:''},
+ msgHtml=()=>msg?`<div class="msg" role="status">${esc(msg)}${forAi(msg)?'<div class="fix"><button class="btn" data-act="aifix">Copy that sentence for the AI</button></div>':''}</div>`:'';
 function render(){document.documentElement.dataset.theme=theme;document.getElementById('th').textContent=theme==='dark'?'Light':'Dark';
  const T=[['d0',S.days[0].name],['d1',S.days[1].name],['W','Week'],['L','Log'],['F','Foods'],['D','Data']];
  tabsEl.innerHTML=T.map(([k,l])=>`<button data-tab="${k}" class="${k===tab?'on':''}">${esc(l)}</button>`).join('');
- app.innerHTML=(msg?`<div class="msg" role="status">${esc(msg)}</div>`:'')+(tab==='W'?weekView():tab==='L'?logView():tab==='F'?foodsView():tab==='D'?dataView():dayView(+tab[1]))}
+ app.innerHTML=msgHtml()+(tab==='W'?weekView():tab==='L'?logView():tab==='F'?foodsView():tab==='D'?dataView():dayView(+tab[1]))}
 function commit(){save();render()}
 
 function doExport(){dl('macro-data-'+today()+'.json',JSON.stringify(S,null,1),'application/json');
  msg='Exported '+S.foods.length+' foods, both day plans and '+Object.keys(S.log).length+' logged days.';render()}
 document.getElementById('imp').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;
- f.text().then(t=>{S=normalize(JSON.parse(t));editId=null;msg='Imported '+S.foods.length+' foods and '+Object.keys(S.log).length+' logged days. Previous data was replaced.';commit()})
-  .catch(err=>{msg='Import failed: '+(err instanceof SyntaxError?'the file is not valid JSON.':err.message);render()});e.target.value=''});
+ f.text().then(t=>{let o=null;try{o=JSON.parse(t)}catch(x){}
+  if(o&&Array.isArray(o.foods)&&Array.isArray(o.days)&&o.log&&typeof o.log==='object'){S=normalize(o);editId=null;msg='Imported '+S.foods.length+' foods and '+Object.keys(S.log).length+' logged days. Previous data was replaced.'}
+  else msg=takePlan(t);
+  commit()}).catch(err=>{msg='Import failed: '+err.message;render()});e.target.value=''});
 
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const D=b.dataset;
- if(D.act!=='clear')armClear=false;
+ if(D.act!=='clear')armClear=false;const wasAi=armAi;armAi=false;
+ if(D.act==='aifix')return copyText(forAi(msg),()=>{msg='Copied. Send it in the AI chat, then paste the new answer into the box on the Data tab and tap Import.';render()},()=>{if(!/^Copy was blocked/.test(msg))msg='Copy was blocked by the browser. Select the sentence in quotes by hand. '+msg;render()});
+ if(D.act==='aicopy')return copyText(aiPrompt(),()=>{msg='Prompt copied. Paste it into an AI chat as your first message.';render()},()=>{showP=true;msg='Copy was blocked by the browser. The prompt is shown below: select all of it and copy.';render()});
+ if(D.act==='aishow'){showP=!showP;return render()}
+ if(D.act==='aipaste'){const no=()=>{msg='Paste was blocked by the browser. Tap the box and paste there.';render()};try{navigator.clipboard.readText().then(t=>{aiTx=t;msg=t.trim()?'':'The clipboard has no text in it.';render()},no)}catch(x){no()}return}
+ if(D.act==='aiimp'){try{if(S.foods.length&&!wasAi){readPlan(aiTx);armAi=true;msg='';return render()}
+   msg=takePlan(aiTx);aiTx='';tab='d0';commit();return scrollTo(0,0)}
+  catch(err){msg='Import failed. '+err.message;return render()}}
  if(D.tab){tab=D.tab;msg='';editId=null;return render()}
  if(D.act==='theme'){theme=theme==='dark'?'light':'dark';try{localStorage.setItem(TKEY,theme)}catch(x){}return render()}
  if(D.act==='export')return doExport();
@@ -195,6 +463,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  if(D.day!==undefined){S.week[D.day]=S.week[D.day]?0:1;return commit()}
  if(D.edit){editId=D.edit;render();return document.getElementById('fn').focus()}
  if(D.del){const id=D.del,f=food(id);S.foods=S.foods.filter(x=>x.id!==id);S.days.forEach(d=>d.meals.forEach(m=>m.i=m.i.filter(x=>x[0]!==id)));if(editId===id)editId=null;msg='Deleted '+f.n+' and removed it from your meals.';return commit()}});
+document.addEventListener('input',e=>{if(e.target.id==='aitx')aiTx=e.target.value});
 document.addEventListener('change',e=>{const D=e.target.dataset,v=e.target.value;
  if(D.ld){if(/^\d{4}-\d{2}-\d{2}$/.test(v)){logDate=v;msg='';render()}}
  else if(D.lv!==undefined)draft[D.lv]=v;
